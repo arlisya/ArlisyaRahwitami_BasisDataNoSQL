@@ -1,0 +1,507 @@
+PRAKTIKUM TERBIMBING
+import logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler("crud_sensor.log"),
+        logging.StreamHandler()
+    ]
+)
+
+from dotenv import load_dotenv
+from pymongo import MongoClient
+from datetime import datetime, timedelta
+import random, os
+
+load_dotenv()
+client = MongoClient(os.getenv("MONGO_URI"))
+db = client[os.getenv("DB_NAME")]
+collection = db["sensor"]
+
+# buat tambah data
+data = []
+for i in range(10):
+    doc = {
+        "mesin": f"CNC-{random.randint(1,3):02d}",
+        "suhu": round(random.uniform(60, 100), 2),
+        "getaran": round(random.uniform(0.1, 0.5), 2),
+        "timestamp": datetime.utcnow() - timedelta(minutes=i*5),
+        "status": "normal"
+    }
+    data.append(doc)
+try:
+    result = collection.insert_many(data)
+    logging.info(f"Insert berhasil, {len(result.inserted_ids)} dokumen")
+except Exception as e:
+    logging.error(f"Insert gagal: {e}")
+
+# buat read data
+# cursor = collection.find(
+#     {"mesin": "CNC-01"},
+#     {"_id": 0, "suhu": 1, "timestamp": 1}
+# ).sort("timestamp", -1).limit(5)
+# print("Data CNC-01 terbaru:")
+# for doc in cursor:
+#     print(doc)
+
+# buat update data
+# update_result = collection.update_many(
+#     {"suhu": {"$gt": 90}},
+#     {"$set": {"status": "maintenance"}}
+# )
+# print(f"Update: {update_result.modified_count} dokumen diubah")
+
+# buat delete data
+# satu_jam_lalu = datetime.utcnow() - timedelta(hours=1)
+# delete_result = collection.delete_many({"timestamp": {"$lt": satu_jam_lalu}})
+# print(f"Delete: {delete_result.deleted_count} dokumen dihapus")
+
+======================================================================================
+
+import os
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
+load_dotenv()
+client = MongoClient(os.getenv("MONGO_URI"), serverSelectionTimeoutMS=5000)
+
+try:
+    client.admin.command('ping')
+    print("Koneksi MongoDB berhasil!")
+except Exception as e:
+    print("Gagal terhubung:", e)
+finally:
+    client.close()
+==============================================================================================
+
+MONGO_URI=mongodb://localhost:27017
+DB_NAME=praktikum6
+
+===================================================
+
+import os
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
+load_dotenv()
+client = MongoClient(os.getenv("MONGO_URI"))
+db = client[os.getenv("DB_NAME")]
+collection = db["sensor"]
+
+pipeline = [
+    {"$group": {
+        "_id": "$mesin",
+        "rata_suhu": {"$avg": "$suhu"},
+        "max_getaran": {"$max": "$getaran"},
+        "count": {"$sum": 1}
+    }},
+    {"$sort": {"rata_suhu": -1}}
+]
+
+results = collection.aggregate(pipeline)
+print("Rata-rata suhu per mesin:")
+for doc in results:
+    print(f"{doc['_id']} -> rata:{doc['rata_suhu']:.2f}°C, max getaran:{doc['max_getaran']}, jumlah data:{doc['count']}")
+
+client.close()
+
+=======================================================================================================================================
+
+import pandas as pd
+import matplotlib.pyplot as plt
+import os
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
+load_dotenv()
+client = MongoClient(os.getenv("MONGO_URI"))
+db = client[os.getenv("DB_NAME")]
+collection = db["sensor"]
+
+cursor = collection.find({}, {"_id": 0})
+df = pd.DataFrame(list(cursor))
+
+if df.empty:
+    print("No data found in the collection.")
+else:
+    df['timestamp'] = pd.to_datetime(df['timestamp'])
+    df.set_index('timestamp', inplace=True)
+    
+    df['suhu'] = pd.to_numeric(df['suhu'], errors='coerce')
+    
+    resampled = df.resample('10min').mean(numeric_only=True)
+    print(resampled.head())
+
+    plt.figure(figsize=(10,5))
+    
+    df['suhu'].plot(title='Suhu dari Waktu ke Waktu')
+    plt.ylabel('Suhu (°C)')
+    plt.grid(True)
+    plt.savefig('suhu_plot.png')
+    plt.show()
+
+===============================================================================
+
+import time, random
+from datetime import datetime
+from pymongo import MongoClient
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+client = MongoClient(os.getenv("MONGO_URI"))
+db = client[os.getenv("DB_NAME")]
+collection = db["sensor"]
+
+while True:
+    doc = {
+        "mesin": f"CNC-{random.randint(1,5):02d}",
+        "suhu": round(random.uniform(60, 100), 2),
+        "getaran": round(random.uniform(0.1, 0.5), 2),
+        "timestamp": datetime.utcnow()
+    }
+    collection.insert_one(doc)
+    print(f"[{datetime.utcnow()}] Inserted: {doc['mesin']} - {doc['suhu']}°C")
+    time.sleep(2)
+
+======================================================================================
+
+import json, time, random
+import paho.mqtt.client as mqtt
+from datetime import datetime
+
+BROKER = "broker.emqx.io"
+PORT = 1883
+TOPIC = "pabrik/sensor/suhu"
+
+client = mqtt.Client()
+client.connect(BROKER, PORT, 60)
+client.loop_start()
+
+while True:
+    data = {
+        "mesin": f"CNC-{random.randint(1,5):02d}",
+        "suhu": round(random.uniform(60, 100), 2),
+        "getaran": round(random.uniform(0.1, 0.5), 2),
+        "timestamp": datetime.utcnow().isoformat()
+    }
+    payload = json.dumps(data)
+    client.publish(TOPIC, payload)
+    print(f"[PUB] {payload}")
+    time.sleep(2)
+
+===========================================================================
+
+import json, os
+import paho.mqtt.client as mqtt
+from pymongo import MongoClient
+from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
+MONGO_URI = os.getenv("MONGO_URI")
+DB_NAME = os.getenv("DB_NAME")
+
+mongo_client = MongoClient(MONGO_URI)
+db = mongo_client[DB_NAME]
+collection = db["sensor"]
+
+def on_connect(client, userdata, flags, rc):
+    print("Terhubung ke MQTT broker")
+    client.subscribe("pabrik/sensor/suhu")
+
+def on_message(client, userdata, msg):
+    try:
+        payload = json.loads(msg.payload.decode())
+        payload['timestamp'] = datetime.fromisoformat(payload['timestamp'])
+        result = collection.insert_one(payload)
+        print(f"[MONGO] Tersimpan {result.inserted_id} - {payload['mesin']} {payload['suhu']}°C")
+    except Exception as e:
+        print("Error:", e)
+
+mqtt_client = mqtt.Client()
+mqtt_client.on_connect = on_connect
+mqtt_client.on_message = on_message
+mqtt_client.connect("broker.emqx.io", 1883, 60)
+mqtt_client.loop_forever()
+
+=========================================================================================================
+
+LATIHAN MANDIRI
+mesin,tanggal,biaya,teknisi
+CNC-01,2026-05-01,1200000,Andi
+CNC-02,2026-05-02,850000,Budi
+CNC-03,2026-05-03,1750000,Citra
+CNC-01,2026-05-05,1500000,Dian
+CNC-02,2026-05-07,950000,Eka
+CNC-03,2026-05-10,2000000,Andi
+CNC-01,2026-05-12,1100000,Budi
+CNC-02,2026-05-15,700000,Citra
+CNC-03,2026-06-01,2100000,Dian
+CNC-01,2026-06-03,1300000,Eka
+CNC-02,2026-06-05,800000,Andi
+CNC-03,2026-06-08,1900000,Budi
+CNC-01,2026-06-10,1250000,Citra
+CNC-02,2026-06-12,900000,Dian
+CNC-03,2026-06-15,2200000,Eka
+
+=================================================================
+
+import pandas as pd
+from pymongo import MongoClient
+
+client = MongoClient('mongodb://localhost:27017')
+db = client["piton"]
+collection = db["test2"]
+
+data = pd.read_csv("maintenance.csv")
+
+data["tanggal"] = pd.to_datetime(data["tanggal"])
+
+records = data.to_dict(orient="records")
+
+result = collection.insert_many(records)
+
+print(f"Berhasil insert {len(result.inserted_ids)} data")
+
+==================================================================
+
+import pandas as pd
+from pymongo import MongoClient
+
+client = MongoClient("mongodb://localhost:27017/")
+db = client["piton"]
+collection = db["maintenance"]
+
+print("=== 1. Mencari Dokumen dengan Biaya > 1.000.000 ===")
+query_biaya = {"biaya": {"$gt": 1000000}}
+data_biaya = list(collection.find(query_biaya))
+
+df_biaya = pd.DataFrame(data_biaya)
+if not df_biaya.empty:
+    print(df_biaya.drop(columns=["_id"]).to_string(index=False))
+else:
+    print("Tidak ada data yang ditemukan.")
+
+
+print("\n=== 2. Melakukan Update Data ===")
+query_update = {"mesin": "CNC-01", "biaya": 1200000}
+update_values = {"$set": {"teknisi": "Dewi"}}
+
+update_result = collection.update_many(query_update, update_values)
+print(f"Berhasil memperbarui {update_result.modified_count} dokumen (Teknisi diubah menjadi 'Dewi').")
+
+
+print("\n=== 3. Menghitung Total Biaya per Bulan ===")
+pipeline = [
+    {
+        "$group": {
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$tanggal"}},
+            "total_biaya": {"$sum": "$biaya"}
+        }
+    },
+    {
+        "$sort": {"_id": 1}
+    }
+]
+
+agg_result = list(collection.aggregate(pipeline))
+df_agg = pd.DataFrame(agg_result)
+
+if not df_agg.empty:
+    df_agg.rename(columns={"_id": "Bulan"}, inplace=True)
+    print(df_agg.to_string(index=False))
+else:
+    print("Tidak ada data agregasi.")
+
+
+================================================================================================
+
+import paho.mqtt.client as mqtt
+import json
+import random
+import time
+
+
+# ── Konfigurasi broker ──────────────────────────────────────────────────────
+BROKER   = "broker.hivemq.com"
+PORT     = 1883
+TOPIC    = "pabrik/produksi"
+INTERVAL = 3   # detik antar pengiriman
+
+
+# ── Data referensi ──────────────────────────────────────────────────────────
+DAFTAR_BATCH  = ["B001", "B002", "B003", "B004", "B005"]
+DAFTAR_MESIN  = ["M-Alpha", "M-Beta", "M-Gamma", "M-Delta"]
+
+
+# ── Callback ────────────────────────────────────────────────────────────────
+def on_connect(client, userdata, flags, rc):
+    if rc == 0:
+        print(f"[PUB] Terhubung ke broker {BROKER}:{PORT}")
+    else:
+        print(f"[PUB] Gagal terhubung, kode: {rc}")
+
+
+def on_publish(client, userdata, mid):
+    print(f"[PUB] Pesan terkirim (mid={mid})")
+
+
+# ── Setup client ─────────────────────────────────────────────────────────────
+client = mqtt.Client(client_id="pub_produksi_001")
+client.on_connect = on_connect
+client.on_publish  = on_publish
+
+
+client.connect(BROKER, PORT, keepalive=60)
+client.loop_start()
+
+
+# ── Loop pengiriman ──────────────────────────────────────────────────────────
+print("[PUB] Mulai mengirim data produksi. Tekan Ctrl+C untuk berhenti.\n")
+try:
+    while True:
+        payload = {
+            "batch"  : random.choice(DAFTAR_BATCH),
+            "mesin"  : random.choice(DAFTAR_MESIN),
+            "jumlah" : random.randint(100, 500),
+            "reject" : random.randint(0, 50),
+        }
+        msg = json.dumps(payload)
+        result = client.publish(TOPIC, msg, qos=1)
+        print(f"[PUB] Kirim → {msg}")
+        time.sleep(INTERVAL)
+
+
+except KeyboardInterrupt:
+    print("\n[PUB] Dihentikan oleh pengguna.")
+
+
+finally:
+    client.loop_stop()
+    client.disconnect()
+    print("[PUB] Koneksi ditutup.")
+
+=============================================================================================
+
+import paho.mqtt.client as mqtt
+from pymongo import MongoClient
+from datetime import datetime, timezone
+import json
+
+
+# ── Konfigurasi MQTT ─────────────────────────────────────────────────────────
+BROKER = "broker.hivemq.com"
+PORT   = 1883
+TOPIC  = "pabrik/produksi"
+
+
+# ── Konfigurasi MongoDB ──────────────────────────────────────────────────────
+MONGO_URI  = "mongodb://localhost:27017/"
+DB_NAME    = "pabrik_iot"
+COL_NAME   = "produksi_mqtt"
+
+
+REJECT_THRESHOLD = 5.0   # persen
+
+
+# ── Inisialisasi MongoDB ──────────────────────────────────────────────────────
+mongo_client = MongoClient(MONGO_URI)
+db           = mongo_client[DB_NAME]
+collection   = db[COL_NAME]
+print(f"[SUB] MongoDB terhubung → {DB_NAME}.{COL_NAME}")
+
+
+# ── Callback MQTT ─────────────────────────────────────────────────────────────
+def on_connect(client, userdata, flags, rc):
+    if rc == 0:
+        print(f"[SUB] Terhubung ke broker {BROKER}:{PORT}")
+        client.subscribe(TOPIC, qos=1)
+        print(f"[SUB] Subscribe ke topik: {TOPIC}\n")
+    else:
+        print(f"[SUB] Gagal terhubung, kode: {rc}")
+
+
+
+
+def on_message(client, userdata, msg):
+    try:
+        # 1. Parse payload JSON
+        data = json.loads(msg.payload.decode("utf-8"))
+
+
+        # 2. Tambahkan timestamp saat pesan diterima
+        data["timestamp"] = datetime.now(timezone.utc)
+
+
+        # 3. Hitung reject rate
+        jumlah = data.get("jumlah", 0)
+        reject = data.get("reject", 0)
+
+
+        if jumlah > 0:
+            reject_rate = (reject / jumlah) * 100
+        else:
+            reject_rate = 0.0
+
+
+        data["reject_rate"] = round(reject_rate, 2)
+
+
+        # 4. Cek threshold — tambahkan flag peringatan jika > 5 %
+        if reject_rate > REJECT_THRESHOLD:
+            data["peringatan"] = True
+            print(
+                f"[SUB] ⚠️  PERINGATAN! Reject rate tinggi: {reject_rate:.2f}% "
+                f"| Batch={data.get('batch')} Mesin={data.get('mesin')}"
+            )
+        else:
+            data["peringatan"] = False
+
+
+        # 5. Simpan ke MongoDB
+        result = collection.insert_one(data)
+        print(
+            f"[SUB] Disimpan → _id={result.inserted_id} | "
+            f"batch={data.get('batch')} mesin={data.get('mesin')} "
+            f"jumlah={jumlah} reject={reject} "
+            f"rate={reject_rate:.2f}% peringatan={data['peringatan']}"
+        )
+
+
+    except json.JSONDecodeError as e:
+        print(f"[SUB] Error parse JSON: {e}")
+    except Exception as e:
+        print(f"[SUB] Error tidak terduga: {e}")
+
+
+
+
+def on_disconnect(client, userdata, rc):
+    if rc != 0:
+        print(f"[SUB] Terputus (kode={rc}), coba reconnect otomatis…")
+
+
+# ── Setup client MQTT ─────────────────────────────────────────────────────────
+client = mqtt.Client(client_id="sub_produksi_001")
+client.on_connect    = on_connect
+client.on_message    = on_message
+client.on_disconnect = on_disconnect
+
+
+client.connect(BROKER, PORT, keepalive=60)
+
+
+# ── Blocking loop ─────────────────────────────────────────────────────────────
+print("[SUB] Menunggu pesan. Tekan Ctrl+C untuk berhenti.\n")
+try:
+    client.loop_forever()
+except KeyboardInterrupt:
+    print("\n[SUB] Dihentikan oleh pengguna.")
+finally:
+    client.disconnect()
+    mongo_client.close()
+    print("[SUB] Koneksi MQTT & MongoDB ditutup.")
+
+=======================================================================================
